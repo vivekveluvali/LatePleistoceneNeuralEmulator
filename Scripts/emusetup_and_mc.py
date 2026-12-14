@@ -270,7 +270,7 @@ def _l2_title(ax, summary, name):
                  + r"    (test set: " + f"$\\mu={st['mean']:.3f}$, $\\sigma^2={st['var']:.4f}$)")
 
 def plot_mc_rollouts(cfg, roll, full, fullt, summary, boundary, title=None, show_model_means=False, alpha=None,
-                     model_labels=None, ic_labels=None):
+                     model_labels=None, ic_labels=None, truth_std=None):
     """
     Monte Carlo rollout plot: every model x IC rollout faint, the ground truth (GP mean) dashed, one panel per state
     variable of the setup plus a forcing panel (none if the setup has no forcing).
@@ -281,6 +281,10 @@ def plot_mc_rollouts(cfg, roll, full, fullt, summary, boundary, title=None, show
     model_labels - given (one per model, e.g. its seed): color each model's rollouts in its own color, the same in
                every panel, with its IC told apart by line style (labelled by ic_labels, default IC 0, 1, ...) and the
                ground truth in black. For a few models (at most len(MODEL_COLORS)) and ICs (at most len(IC_STYLES))
+    truth_std - optional 1-sigma of the ground truth in full's (scaled) units, one column per state variable
+               (e.g. rc.scale_std(splits['full_std'], scaler)); drawn as a light grey band
+    Panels are stacked ice, CO2, temperature (rc.PLOT_ORDER); rollouts in their variable's color (rc.VAR_COLORS), the
+    ground truth thick dashed grey (rc.TRUTH_STYLE)
     """
     names, F = rc.state_names(cfg), rc.n_forcing(cfg)
     S = len(names)
@@ -300,15 +304,19 @@ def plot_mc_rollouts(cfg, roll, full, fullt, summary, boundary, title=None, show
         fig, axs = plt.subplots(n_panels, 1, figsize=(22, 3.9 * n_panels), sharex=True, squeeze=False)
         axs = axs[:, 0]
 
-        for k, name in enumerate(names):
-            c_truth, c_emu = sp.DEFAULT_COLORS['XYZ'.index(name)]   # the variable's own colors, also when Y or Z is dropped
-            ax = axs[k]
+        for p, k in enumerate(rc.plot_order(names)):   # panel p: state k, ice / CO2 / temp top -> bottom
+            name = names[k]
+            c_emu = rc.var_color(name)   # the variable's own color, also when Y or Z is dropped
+            ax = axs[p]
+            if truth_std is not None:
+                ax.fill_between(fullt, full[:, k] - truth_std[:, k], full[:, k] + truth_std[:, k], **rc.TRUTH_BAND,
+                                zorder=0, label=r"GP mean $\pm 1\sigma$")
             if by_model:   # each model in its own color (the same in every panel), its ICs by line style
                 for m in range(n_models):
                     for j in range(n_ic):
                         ax.plot(fullt, roll[m, j, :, k], color=MODEL_COLORS[m], linestyle=IC_STYLES[j], lw=1.4,
                                 alpha=0.9 if alpha is None else alpha, zorder=1)
-                ax.plot(fullt, full[:, k], color='black', linestyle='dashed', lw=2.2, alpha=0.8, zorder=3)
+                ax.plot(fullt, full[:, k], **rc.TRUTH_STYLE, zorder=3)
                 _l2_title(ax, summary, name)
                 ax.set_ylabel(name)
                 ax.grid(True, alpha=0.3)
@@ -322,7 +330,7 @@ def plot_mc_rollouts(cfg, roll, full, fullt, summary, boundary, title=None, show
             if show_model_means:   # each model's mean rollout over its ICs
                 ax.plot(fullt, roll[:, :, :, k].mean(axis=1).T, color=_darker(c_emu), lw=1.3, alpha=0.8, zorder=2)
                 ax.plot([], [], color=_darker(c_emu), lw=2, label="each model's mean rollout")
-            ax.plot(fullt, full[:, k], color=c_truth, linestyle='dashed', lw=2.2, zorder=3, label="GP mean (ground truth)")
+            ax.plot(fullt, full[:, k], **rc.TRUTH_STYLE, zorder=3, label="GP mean (ground truth)")
 
             _l2_title(ax, summary, name)
             ax.set_ylabel(name)
@@ -354,10 +362,12 @@ def plot_mc_rollouts(cfg, roll, full, fullt, summary, boundary, title=None, show
         axs[-1].set_xlabel("time [kyr]")
         if by_model:   # one legend for the figure: models by color, ICs by line style
             from matplotlib.lines import Line2D
+            from matplotlib.patches import Patch
             handles = ([Line2D([], [], color=MODEL_COLORS[m], lw=3, label=str(lab)) for m, lab in enumerate(model_labels)]
                        + [Line2D([], [], color='dimgray', linestyle=IC_STYLES[j], lw=2, label=str(lab))
                           for j, lab in enumerate(ic_labels)]
-                       + [Line2D([], [], color='black', linestyle='dashed', lw=2.2, label="GP mean (ground truth)")])
+                       + [Line2D([], [], **rc.TRUTH_STYLE, label="GP mean (ground truth)")]
+                       + ([Patch(**rc.TRUTH_BAND, label=r"GP mean $\pm 1\sigma$")] if truth_std is not None else []))
             plt.tight_layout(rect=[0, 0.07, 1, 1])
             fig.legend(handles=handles, loc='lower center', ncol=len(handles), fontsize=14, frameon=True,
                        title="color: model   line style: initial condition")

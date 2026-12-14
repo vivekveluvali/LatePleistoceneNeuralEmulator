@@ -8,7 +8,8 @@ import multitaper as mt
 from scipy import stats
 
 from obs import select_data, AGE_COL, NAMES, VAR_COL
-from run_config import COLORS, MODEL_OUTPUT_DIR, STATE_RECORDS
+from run_config import (COLORS, MODEL_OUTPUT_DIR, STATE_RECORDS, VAR_COLORS, TRUTH_STYLE, TRUTH_BAND,
+                        var_color, plot_order)
 
 MAPPINGS = ["X","Y","Z"]
 ORBITAL = {100: 'darkblue', 41: 'slateblue', 23: 'mediumpurple'}  # orbital periods [kyr] -> reference line color
@@ -18,7 +19,8 @@ def _inv(v):
     with np.errstate(divide='ignore'):
         return 1 / np.asarray(v, dtype=float)
 
-DEFAULT_COLORS = [["#D6195E","#FFB600"],["#1E88E5","#6519C5"],["#05EFC5","#8DB1A7"]]   # (data, emulator) per X, Y, Z
+# (data, emulator) per X, Y, Z: ground truth black, emulator in its climate variable's color (run_config.VAR_COLORS)
+DEFAULT_COLORS = [[TRUTH_STYLE['color'], var_color(n)] for n in MAPPINGS]   # X = ice, Y = CO2, Z = temp
 
 def _state_dims(model=None, n_state=None, state_names=None):
     '''
@@ -78,7 +80,7 @@ def LossPlots(history, phys_check):
     # training solid, validation dashed, in each variable's color
     for var in names:
         ax = axs[var]
-        color = COLORS.get(var, 'gray')
+        color = var_color(var)
         ax.plot(history.epoch,Metrics[f"mse_{var}"], color = color, label = 'Training')
         ax.plot(history.epoch,Metrics[f"val_mse_{var}"], color = color, linestyle = '--', label = 'Validation')
         ax.set_title(f"Point-to-Point MSE ({var})", fontweight = "bold")
@@ -290,7 +292,7 @@ def export_rollout(rollout_data, name, time=None, scaler=None, state_names=None,
 def plot_rollout(model, data, time, window_size, flag = False, rollout_data = None,
             colors = DEFAULT_COLORS,
             insol_color = "coral", boundary = None, boundary_label = "test  |  train / validation",
-            n_state = None, state_names = None, forcing_names = None, test_rows = None):
+            n_state = None, state_names = None, forcing_names = None, test_rows = None, truth_std = None):
     '''
         model         -   trained RolloutEmulator
         data          -   scaled ground truth; columns: the state variables (default X, Y, Z), then the forcings
@@ -313,6 +315,11 @@ def plot_rollout(model, data, time, window_size, flag = False, rollout_data = No
                           panel's title then also gives the L2 over the test set alone (seed window excluded).
                           None -> the rows older than `boundary`, if a boundary is given and they come first
                           (the test set is the oldest part of the record); no boundary -> overall L2 only
+        truth_std     -   optional 1-sigma of the ground truth, in data's (scaled) units, one column per state
+                          variable (e.g. rc.scale_std(splits['full_std'], scaler)); drawn as a light grey band
+
+        panels are stacked ice, CO2, temperature (run_config.PLOT_ORDER), whatever the state order of the model;
+        the ground truth is a thick dashed grey line (run_config.TRUTH_STYLE), the emulator in its variable's color (run_config.VAR_COLORS)
 
         plots each state variable (emulator vs. data) and, in a last panel, the scaled forcing(s)
         that drove the rollout (left out if there is none)
@@ -341,31 +348,34 @@ def plot_rollout(model, data, time, window_size, flag = False, rollout_data = No
         fig,axs = plt.subplots(n_panels,1,figsize=(22,3.75 * n_panels),sharex=True, squeeze=False)
         axs = axs[:, 0]
 
-        for i in range(S):
-            axs[i].plot(
+        # panel p shows state variable order[p]: ice, CO2, temp top -> bottom (state order is the model's)
+        order = plot_order(names)
+        for p, i in enumerate(order):
+            if truth_std is not None:
+                axs[p].fill_between(time[:leng], data[:leng, i] - truth_std[:leng, i],
+                                    data[:leng, i] + truth_std[:leng, i], **TRUTH_BAND,
+                                    label=r"real scaled data $\pm 1\sigma$")
+            axs[p].plot(
                 time[:leng], # tie dimensions to rollout dimensions
                 rollout_data[:,i],
                 color = var_colors[i][1],
                 lw = 2,
                 label="emulator data")
 
-            axs[i].plot(
+            axs[p].plot(
                 time[:leng],
                 data[:leng,i],
                 label="real scaled data",
-                alpha = 0.6,
-                linestyle = "dashed",
-                lw = 2,
-                color = var_colors[i][0])
+                **TRUTH_STYLE)
 
-            title = r"$\mathcal{L}_{L_2}$"+f"= {mean_squared_error(data[window_size:leng,i],rollout_data[window_size:,i]):.3f}"
+            title = "MSE"+f" = {mean_squared_error(data[window_size:leng,i],rollout_data[window_size:,i]):.3f}"
             if test_slice is not None:
-                title += (r"    (test set: $\mathcal{L}_{L_2}$" +
-                          f"= {mean_squared_error(data[test_slice, i], rollout_data[test_slice, i]):.3f})")
-            axs[i].set_title(title)
-            axs[i].set_ylabel(names[i])
-            axs[i].legend(loc='upper left', fontsize=14)
-            axs[i].grid(True, alpha=0.3)
+                title += (r"    (test set: MSE" +
+                          f" = {mean_squared_error(data[test_slice, i], rollout_data[test_slice, i]):.3f})")
+            axs[p].set_title(title)
+            axs[p].set_ylabel(names[i])
+            axs[p].legend(loc='upper left', fontsize=14)
+            axs[p].grid(True, alpha=0.3)
 
         # forcing: given, not predicted - the rollout takes it from data at every step
         if n_forc:
@@ -390,10 +400,10 @@ def plot_rollout(model, data, time, window_size, flag = False, rollout_data = No
                 pd.Series(data[:leng, i]).rolling(ma_window, min_periods=1).mean().to_numpy()
                 for i in range(S)
             ])
-            for i in range(S):
-                axs[i].plot(time[:leng], moving_avg[:, i], color="gray", linewidth=1,
+            for p, i in enumerate(order):
+                axs[p].plot(time[:leng], moving_avg[:, i], color="gray", linewidth=1,
                             label=f"{ma_window}-step moving average")
-                axs[i].legend(loc='upper left', fontsize=14)
+                axs[p].legend(loc='upper left', fontsize=14)
 
             overall_ma_rmse = np.sqrt(mean_squared_error(data[window_size:leng, 0:S], moving_avg[window_size:leng, 0:S]))
 
@@ -448,8 +458,9 @@ def phase_space(model, data, window_size, rollout_data = None,
         ax.plot(
             data[:,a],
             data[:,b],
-            color = colors[k % len(colors)][0],
+            color = "#CECECE",
             linestyle = "dashed",
+            lw = TRUTH_STYLE['lw'],
             label="scaled data")
 
         ax.plot(
@@ -502,7 +513,7 @@ def multitaper_spectrum(x, dt, nw=2):
     return freq, spec, ci_lower, ci_upper, significant
 
 def frequency_spectra(model, data, window_size, timestep = 1, spec_var = 0, nw = 2,
-                      rollout_data = None, n_state = None, state_names = None):
+                      rollout_data = None, n_state = None, state_names = None, extra = None, title = None):
     '''
         model         -   trained RolloutEmulator
         data          -   scaled ground truth
@@ -515,8 +526,12 @@ def frequency_spectra(model, data, window_size, timestep = 1, spec_var = 0, nw =
                           from the RolloutEmulator (model.n_state, model.state_names), else X, Y, Z
         nw            -   multitaper time-bandwidth product
         rollout_data  -   optional precomputed rollout(model, data, window_size)
+        extra         -   optional further series to overlay, {label: (1-d series, color)}; each gets its own
+                          spectrum, CI band and F-test markers like the two above. Same sampling and units as data
+        title         -   optional figure title; None -> 'Multitaper spectra (<var>): ground truth vs. ...'
 
-        returns dict {"gt": {...}, "test": {...}} with freq/spec/CI/significance arrays
+        returns dict {"gt": {...}, "test": {...}} with freq/spec/CI/significance arrays (+ one entry per extra
+        series, keyed by its label)
     '''
     S, names = _state_dims(model, n_state, state_names)
     if not 0 <= spec_var < S:
@@ -529,6 +544,8 @@ def frequency_spectra(model, data, window_size, timestep = 1, spec_var = 0, nw =
         "gt":   ("Ground truth (GPR mean)",  data[:, spec_var],         '#D6195E', 'o',  0.8),
         "test": ("Emulator rollout",         rollout_data[:, spec_var], '#082271', 's', 0.4),
     }
+    for label, (x, color) in (extra or {}).items():
+        datasets[label] = (label, np.asarray(x), color, '^', 0.8)
 
     results = {}
     with plt.rc_context({'font.size': 16}):
@@ -555,7 +572,7 @@ def frequency_spectra(model, data, window_size, timestep = 1, spec_var = 0, nw =
         ax.set_xlabel('frequency [1/kyr]')
         ax.set_ylabel(r'power [scaled units$^2$ kyr]')  # data are in the training scaler's units
         ax.secondary_xaxis('top', functions=(_inv, _inv)).set_xlabel('period [kyr]')  # same axis, labelled as period
-        ax.set_title(f'Multitaper spectra ({names[spec_var]}): ground truth vs. autoregressive rollout',
+        ax.set_title(title or f'Multitaper spectra ({names[spec_var]}): ground truth vs. autoregressive rollout',
                      fontweight='bold')
         ax.grid(True, alpha=0.3)
         ax.legend(loc='lower left', fontsize=14)

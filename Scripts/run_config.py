@@ -95,12 +95,43 @@ COLORS = {
     "LR04":       "#2C754B",
     "Hon":    "#FB8C00",
     "Yam":      "#6519C5",
-    "insol":"coral",
-    "insol_ber90":"#00897B",
+    "insol":"#FF9E9E",
+    "insol_ber90":"#B70505",
     "X":"lightskyblue",
     "Y":"slategrey",
     "Z":"limegreen",
 }
+
+# ---- plot conventions for GP regressions and emulator rollouts (raw proxy records keep the per-source COLORS) ----
+# one color per climate variable; panels stacked ice (top), CO2 (middle), temperature (bottom); ground truth as a
+# thick dashed mid-grey line, with a light grey band for its uncertainty where there is one
+VAR_COLORS = {'ice': '#000000', 'deep ocean temp': '#00619A', 'co2': '#6FA067'}
+PLOT_ORDER = ['ice', 'co2', 'deep ocean temp']          # top -> bottom (= X, Y, Z)
+STATE_VARS = {'X': 'ice', 'Y': 'co2', 'Z': 'deep ocean temp'}  # emulator state variable -> climate variable
+RECORD_VARS = {                                          # proxy record -> climate variable (as in obs.select_data)
+    'dO18_EDC': 'ice', 'dO18_LR04': 'ice', 'dO18_Eld': 'ice',
+    'ch4_EDC': 'deep ocean temp', 'MgCa_Eld': 'deep ocean temp',
+    'co2_EDC': 'co2', 'co2_Hon': 'co2', 'co2_Yam': 'co2',
+}
+TRUTH_STYLE = dict(color='#8C8C8C', linestyle='dashed', lw=2.8)   # ground truth (GP mean) in rollout plots; grey so it
+                                                                   # stands apart from the (black) ice rollout
+TRUTH_BAND = dict(color='lightgrey', alpha=0.7, lw=0)            # its 1-sigma band (fill_between kwargs)
+
+
+def climate_var(name):
+    """'X' / 'Y' / 'Z', a proxy record name or 'ice' / 'deep ocean temp' / 'co2' -> 'ice' / 'deep ocean temp' / 'co2' (None if unknown)"""
+    return name if name in VAR_COLORS else STATE_VARS.get(name, RECORD_VARS.get(name))
+
+
+def var_color(name, default='gray'):
+    """plot color of a state variable, proxy record or climate variable"""
+    return VAR_COLORS.get(climate_var(name), default)
+
+
+def plot_order(names):
+    """indices of names (state variables, records, ...) sorted top -> bottom: ice, CO2, temp, then anything else"""
+    rank = lambda n: PLOT_ORDER.index(climate_var(n)) if climate_var(n) in PLOT_ORDER else len(PLOT_ORDER)
+    return sorted(range(len(names)), key=lambda i: (rank(names[i]), i))
 
 
 ##########################
