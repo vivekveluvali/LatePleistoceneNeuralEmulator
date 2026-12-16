@@ -141,10 +141,10 @@ NFEATURES = 4   # columns of a standard X, Y, Z + insolation input row; ablation
 
 # default parameter set
 DEFAULT_PARAMS = {
-            'conv filters': 16, 'conv kernel': 9, 'dense unit': 21,
-            'dropout rate': 0.24199127728779032, 'learning rate': 0.0008599275973935869,
-            'dwt gamma': 0.4016606625962723, 'dwt beta': 0.4538313866456523,
-            'dwt eps': 1.5028933889868065e-06, 'dwt levels': 2,
+            'conv filters': 30, 'conv kernel': 10, 'dense unit': 28,
+            'dropout rate': 0.335, 'learning rate': 3.89e-4,
+            'dwt gamma': 0.651, 'dwt beta': 0.464,
+            'dwt eps': 4e-06, 'dwt levels': 2,
 }
 
 DATASET = '1461ka'
